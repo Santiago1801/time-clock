@@ -10,6 +10,8 @@ use Sd\TimeClock\Domain\Clock;
 use Sd\TimeClock\Domain\CredentialRepository;
 use Sd\TimeClock\Domain\DeviceAttemptLimiter;
 use Sd\TimeClock\Domain\DeviceRepository;
+use Sd\TimeClock\Application\ShiftReport;
+use Sd\TimeClock\Domain\EmployeeDirectory;
 use Sd\TimeClock\Domain\EmployeeLock;
 use Sd\TimeClock\Domain\LockoutPolicy;
 use Sd\TimeClock\Domain\PinHasher;
@@ -19,6 +21,7 @@ use Sd\TimeClock\Domain\ShiftCalculator;
 use Sd\TimeClock\Infrastructure\DatabaseEmployeeLock;
 use Sd\TimeClock\Infrastructure\EloquentCredentialRepository;
 use Sd\TimeClock\Infrastructure\EloquentDeviceRepository;
+use Sd\TimeClock\Infrastructure\EloquentEmployeeDirectory;
 use Sd\TimeClock\Infrastructure\EloquentPunchEventRepository;
 use Sd\TimeClock\Infrastructure\LaravelPinHasher;
 use Sd\TimeClock\Infrastructure\RateLimiterDeviceAttemptLimiter;
@@ -32,6 +35,10 @@ class TimeClockServiceProvider extends ServiceProvider
 
     private const ROUTES = __DIR__.'/../routes/web.php';
 
+    private const LANG = __DIR__.'/../lang';
+
+    private const ASSETS = __DIR__.'/../resources/js';
+
     public function register(): void
     {
         $this->mergeConfigFrom(self::CONFIG, 'time-clock');
@@ -42,11 +49,20 @@ class TimeClockServiceProvider extends ServiceProvider
         $this->app->bind(CredentialRepository::class, EloquentCredentialRepository::class);
         $this->app->bind(EmployeeLock::class, DatabaseEmployeeLock::class);
         $this->app->bind(PinHasher::class, LaravelPinHasher::class);
+        $this->app->bind(EmployeeDirectory::class, EloquentEmployeeDirectory::class);
 
         // Config-driven services are rebuilt on every resolve so runtime
         // config changes apply.
         $this->app->bind(ShiftCalculator::class, fn ($app) => new ShiftCalculator(
             (int) $app['config']->get('time-clock.open_shift_review_hours', 16),
+        ));
+        $this->app->bind(ShiftReport::class, fn ($app) => new ShiftReport(
+            $app->make(PunchEventRepository::class),
+            $app->make(ShiftCalculator::class),
+            $app->make(Clock::class),
+            $app->make(EmployeeDirectory::class),
+            $app->make(CredentialRepository::class),
+            (string) $app['config']->get('time-clock.timezone', 'UTC'),
         ));
         $this->app->bind(PinPolicy::class, fn ($app) => new PinPolicy(
             (int) $app['config']->get('time-clock.pin_min_length', 4),
@@ -65,6 +81,7 @@ class TimeClockServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadMigrationsFrom(self::MIGRATIONS);
+        $this->loadTranslationsFrom(self::LANG, 'time-clock');
         $this->registerRoutes();
 
         // After every provider booted, so an ability defined by the app wins.
@@ -80,6 +97,9 @@ class TimeClockServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->publishes([self::CONFIG => config_path('time-clock.php')], 'time-clock-config');
             $this->publishesMigrations([self::MIGRATIONS => database_path('migrations')], 'time-clock-migrations');
+            $this->publishes([self::LANG => lang_path('vendor/time-clock')], 'time-clock-lang');
+            // Vue 2 components and UI messages; no build step in the package.
+            $this->publishes([self::ASSETS => resource_path('assets/js/vendor/time-clock')], 'time-clock-assets');
         }
     }
 

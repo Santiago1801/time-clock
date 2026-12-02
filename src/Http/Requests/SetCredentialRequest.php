@@ -42,11 +42,10 @@ final class SetCredentialRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'pin.regex' => sprintf(
-                'The PIN must be %d to %d digits.',
-                config('time-clock.pin_min_length'),
-                config('time-clock.pin_max_length'),
-            ),
+            'pin.regex' => __('time-clock::messages.validation.pin_format', [
+                'min' => config('time-clock.pin_min_length'),
+                'max' => config('time-clock.pin_max_length'),
+            ]),
         ];
     }
 

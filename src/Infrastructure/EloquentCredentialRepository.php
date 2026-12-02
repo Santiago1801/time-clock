@@ -22,6 +22,15 @@ final class EloquentCredentialRepository implements CredentialRepository
         return $model ? $this->toDomain($model) : null;
     }
 
+    public function all(): array
+    {
+        return CredentialModel::query()
+            ->orderBy('employee_code')
+            ->get()
+            ->map(fn (CredentialModel $model) => $this->toDomain($model))
+            ->all();
+    }
+
     public function put(int $userId, string $employeeCode, string $pinHash): Credential
     {
         $model = CredentialModel::query()->firstOrNew(['user_id' => $userId]);

@@ -7,6 +7,7 @@ use Illuminate\Testing\TestResponse;
 use Sd\TimeClock\Application\ManageCredentials;
 use Sd\TimeClock\Application\ManageDevices;
 use Sd\TimeClock\Domain\Clock;
+use Sd\TimeClock\Models\PunchEvent;
 
 /**
  * Shared helpers for the HTTP feature tests.
@@ -37,13 +38,31 @@ trait InteractsWithTimeClock
     }
 
     /**
-     * @param  array<string, mixed>  $body
+     * Stores a punch event at a wall-clock time in Costa Rica (UTC-6).
      */
-    protected function punch(array $body, ?string $deviceToken): TestResponse
+    protected function punchAtLocal(User $user, string $type, string $local): PunchEvent
+    {
+        return PunchEvent::query()->create([
+            'user_id' => $user->id,
+            'type' => $type,
+            'occurred_at' => CarbonImmutable::parse($local, 'America/Costa_Rica'),
+        ]);
+    }
+
+    /** Sends the device cookie (or none) with the following JSON requests. */
+    protected function asDevice(?string $deviceToken): static
     {
         $this->withCredentials();
         $this->defaultCookies = $deviceToken === null ? [] : ['time_clock_device' => $deviceToken];
 
-        return $this->postJson('/time-clock/punch', $body);
+        return $this;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    protected function punch(array $body, ?string $deviceToken): TestResponse
+    {
+        return $this->asDevice($deviceToken)->postJson('/time-clock/punch', $body);
     }
 }

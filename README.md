@@ -22,7 +22,15 @@ The client only sends the intent (`in` or `out`). The server stamps the time, en
 - JSON punch endpoint and admin endpoints
 - `RecordPunch` runs in a transaction holding a row lock on the employee's credential
 
-Not yet available: kiosk UI, reports, corrections (Stages 3–4).
+**Stage 3 — kiosk UI and report** (done):
+
+- `GET device` (is this browser enrolled?), admin credential list and employee search
+- `ShiftReport` query: shifts per employee for whole local days, overnight shifts reported whole, stale open shifts flagged
+- JSON report and XLSX export (`maatwebsite/excel`)
+- Vue 2 components: punch modal, report, admin (devices + codes/PINs), with overridable UI strings (English default, Spanish included)
+- Server messages translatable under `time-clock::` (`en`, `es`)
+
+Not yet available: audited corrections (Stage 4).
 
 ## Install
 
@@ -69,8 +77,11 @@ php artisan vendor:publish --tag=time-clock-config
 | `max_failed_attempts` | `TIME_CLOCK_MAX_FAILED_ATTEMPTS` | `5` | Consecutive wrong PINs before the employee is locked. |
 | `lockout_minutes` | `TIME_CLOCK_LOCKOUT_MINUTES` | `15` | How long the employee lock lasts. |
 | `device_max_attempts_per_minute` | `TIME_CLOCK_DEVICE_MAX_ATTEMPTS_PER_MINUTE` | `10` | Failed punch attempts allowed per device per minute. |
+| `report_max_days` | `TIME_CLOCK_REPORT_MAX_DAYS` | `93` | Longest report/export range in days (inclusive). |
 
 To customize the migrations, publish them with `--tag=time-clock-migrations`.
+
+`timezone` decides which local day a punch belongs to in reports and the offset of every returned time. Set it explicitly (for example `TIME_CLOCK_TIMEZONE=America/Costa_Rica`) if `app.timezone` is UTC.
 
 ## Admin authorization (Gate)
 
@@ -91,12 +102,17 @@ All routes are JSON, use the `route_prefix` and the `middleware` from the config
 | Method | URI | Access | Body | Success |
 |---|---|---|---|---|
 | `POST` | `/time-clock/punch` | enrolled device | `employee_code`, `pin`, `type` (`in`/`out`) | `201` |
+| `GET` | `/time-clock/device` | anyone | — | `200` `{enrolled, name?}` |
 | `POST` | `/time-clock/devices/enroll` | admin | `name` | `201` + device cookie |
 | `GET` | `/time-clock/devices` | admin | — | `200` |
 | `PATCH` | `/time-clock/devices/{id}` | admin | `name` | `200` |
 | `POST` | `/time-clock/devices/{id}/revoke` | admin | — | `200` |
 | `PUT` | `/time-clock/credentials/{userId}` | admin | `employee_code`, `pin` | `200` |
 | `POST` | `/time-clock/credentials/{userId}/unlock` | admin | — | `200` |
+| `GET` | `/time-clock/credentials` | admin | — | `200` |
+| `GET` | `/time-clock/employees?q=` | admin | — | `200` (max 20) |
+| `GET` | `/time-clock/report?start=&end=&user_id=` | admin | — | `200` |
+| `GET` | `/time-clock/report/export?start=&end=&user_id=` | admin | — | `200` XLSX |
 
 Admin routes answer `401` to guests and `403` to users without the ability.
 
@@ -118,9 +134,101 @@ Success:
 
 `occurred_at` is the server time in the configured `timezone`. Errors use `{ "message": "...", "code": "..." }`; malformed input gets Laravel's standard `422` validation response.
 
+### Device status
+
+`GET device` tells the kiosk whether the browser's cookie belongs to an enrolled, non-revoked device: `{"enrolled": true, "name": "Front desk"}` or `{"enrolled": false}`. It needs no login and does not update `last_used_at`.
+
+### Credentials and employees
+
+`GET credentials` lists employees that have a code: `user_id`, `name`, `employee_code`, `failed_attempts`, `locked` (evaluated with the server clock) and `locked_until`. The PIN hash is never returned. `GET employees?q=ana` searches the configured user model by `name` (literal match, max 20, by name) and returns `id`, `name`, `employee_code` (or `null`).
+
+### Report
+
+`start` and `end` are local dates (`Y-m-d`) in the configured `timezone`, both inclusive; `end` must not be before `start`, and the range cannot exceed `report_max_days`. `user_id` is optional.
+
+```json
+{
+  "start": "2026-12-01", "end": "2026-12-01", "timezone": "America/Costa_Rica",
+  "employees": [{
+    "user_id": 7, "name": "Ana", "employee_code": "E-100", "total_minutes": 750,
+    "shifts": [
+      { "start": "2026-12-01T08:00:00-06:00", "end": "2026-12-01T12:30:00-06:00", "minutes": 270, "needs_review": false },
+      { "start": "2026-12-01T22:00:00-06:00", "end": "2026-12-02T06:00:00-06:00", "minutes": 480, "needs_review": false }
+    ]
+  }]
+}
+```
+
+- A shift belongs to the day it **starts**. An overnight shift that starts inside the range is reported whole, including its `out` after the range; one that started before the range is left out.
+- An open shift has `end` and `minutes` `null`. It has `needs_review: true` when it is older than `open_shift_review_hours` (against the server clock) or when the employee punched `in` again without an `out`.
+- `total_minutes` adds closed shifts only. Employees without shifts in the range are omitted; employees are sorted by name.
+
+`report/export` takes the same parameters and downloads `time-clock-report_{start}_{end}.xlsx` with one row per shift: employee, code, date, in, out (with its date when the shift ends on another day), hours (decimal, 2 places; empty for open shifts), needs review. Headings follow the app locale.
+
 ### Enrolling a device
 
 An admin opens the app on the kiosk browser and calls `POST devices/enroll`. The response sets the device cookie on that browser. Enrolling again from the same browser creates a new device; revoke the old one from the list. `GET devices` marks the requesting browser's device with `is_current`.
+
+## Vue 2 components
+
+The package ships three Vue 2 (options API) components, styled with Bootstrap 4 and using the global `axios`. There is no build step in the package: publish the sources into the app and let the app's laravel-mix build them.
+
+```bash
+php artisan vendor:publish --tag=time-clock-assets
+# -> resources/assets/js/vendor/time-clock/{components,messages,support.js}
+```
+
+Register them in `resources/assets/js/app.js`:
+
+```js
+Vue.component('time-clock-punch-modal', require('./vendor/time-clock/components/TimeClockPunchModal.vue').default);
+Vue.component('time-clock-report', require('./vendor/time-clock/components/TimeClockReport.vue').default);
+Vue.component('time-clock-admin', require('./vendor/time-clock/components/TimeClockAdmin.vue').default);
+
+// Spanish UI for every component (optional; English is the default).
+window.timeClockMessages = require('./vendor/time-clock/messages/es').default;
+```
+
+Mount them in your Blade views:
+
+```blade
+{{-- Navbar button + modal (any page, any logged-in user or none) --}}
+<button type="button" class="btn btn-outline-light" data-toggle="modal" data-target="#timeClockPunchModal">Marcar</button>
+<time-clock-punch-modal></time-clock-punch-modal>
+
+{{-- Admin pages, behind your own admin check --}}
+<time-clock-report></time-clock-report>
+<time-clock-admin></time-clock-admin>
+```
+
+| Component | Props | What it does |
+|---|---|---|
+| `TimeClockPunchModal` | `prefix` (`/time-clock`), `messages`, `modalId` (`timeClockPunchModal`) | On open, checks `GET device` and blocks if not enrolled. Employee code + PIN (`type=password`, numeric keypad) and Clock in / Clock out buttons; no date or time inputs. Shows the employee name and the server time, or the error for the response `code`. The PIN is cleared after every attempt and the form after success. Emits `punched` / `failed`. |
+| `TimeClockReport` | `prefix`, `messages` | Date range + employee filter, table grouped by employee with totals and a needs-review badge, Export button with the same filters. |
+| `TimeClockAdmin` | `prefix`, `messages` | Enroll this browser, list/rename/revoke devices (current browser marked), search employees, set code + PIN, unlock. |
+
+Feedback uses the app's `window.flash(message, level)` when it exists, otherwise an inline Bootstrap alert.
+
+### UI strings
+
+Every string comes from one messages object (`messages/en.js`). Override any subset, per component with the `messages` prop or globally with `window.timeClockMessages`; the prop wins. `messages/es.js` is a complete Spanish set:
+
+```blade
+<time-clock-punch-modal :messages="{ punch: { title: 'Reloj' }, errors: { invalid_credentials: 'Código o PIN incorrecto' } }"></time-clock-punch-modal>
+```
+
+Punch errors: a message configured for the response `code` wins; otherwise the server's message (already translated to the app locale) is shown.
+
+## Translations
+
+Server messages (punch errors, PIN and report validation, export headings) use the `time-clock::messages` namespace with `en` and `es` files and follow the app locale (`APP_LOCALE=es`). To change them:
+
+```bash
+php artisan vendor:publish --tag=time-clock-lang
+# -> lang/vendor/time-clock/{en,es}/messages.php
+```
+
+Laravel's own validation messages (required, date format, …) come from the app's `lang/{locale}/validation.php`.
 
 ## Usage from code
 
@@ -136,18 +244,26 @@ try {
 }
 ```
 
-The kiosk flow (device, rate limit, lockout, PIN, shift) is `Sd\TimeClock\Application\RecordKioskPunch`; admin use cases are `ManageDevices` and `ManageCredentials`.
+The kiosk flow (device, rate limit, lockout, PIN, shift) is `Sd\TimeClock\Application\RecordKioskPunch`; admin use cases are `ManageDevices` and `ManageCredentials`; admin listings are `EmployeeListing`.
+
+```php
+use Sd\TimeClock\Application\ShiftReport;
+
+$employees = app(ShiftReport::class)->forDates('2026-12-01', '2026-12-15', userId: null);
+// list<EmployeeReport>: userId, name, employeeCode, shifts (Shift with local times), totalMinutes
+```
 
 ## Security notes
 
 - **Device tokens:** 40 random bytes; only the SHA-256 hash is stored. The plaintext exists once, in the enrollment response cookie. The cookie is `httpOnly`, `SameSite=Lax`, follows `session.secure`, and is encrypted by `EncryptCookies` in the `web` group. Revoked or unknown tokens are treated as not enrolled.
 - **PINs:** digits only, hashed with Laravel's `Hash`. Never logged or returned.
-- **No user enumeration:** an unknown employee code returns exactly the same response as a wrong PIN, spends a comparable hashing time, and counts against the device rate limit. Note that a `429` for a locked employee does reveal that the code exists; reaching a lock already requires several failed attempts, which the device limit restricts.
+- **No user enumeration:** an unknown employee code returns exactly the same response as a wrong PIN, spends a comparable hashing time, and counts against the device rate limit. See *Locked vs unknown code* below for the one exception.
 - **Lockout:** after `max_failed_attempts` consecutive wrong PINs the employee is locked for `lockout_minutes`, evaluated with the server `Clock`. A correct PIN, an admin PIN reset, or `unlock` clears it. Attempts are counted under a row lock, so parallel guesses cannot exceed the limit.
 - **Device rate limit:** Laravel `RateLimiter` keyed by device id, counting failed attempts (unknown code, wrong PIN, locked employee). It uses the app cache store; use a shared store (Redis, database) when running several app servers.
 - **Concurrency:** reading the last punch, checking the shift state and inserting run in one transaction holding `SELECT ... FOR UPDATE` on the employee's credential row. Employees punching through `RecordPunch` without a credential row have nothing to lock.
-- **CSRF:** the routes use the `web` group, so the kiosk page must send the CSRF token (Laravel's `X-XSRF-TOKEN` / `X-CSRF-TOKEN`).
-- **Client IP:** stored from `$request->ip()`. Behind a proxy or load balancer, configure Laravel's trusted proxies or every punch records the proxy IP.
+- **CSRF (required):** the routes use the `web` group, so every `POST`/`PUT`/`PATCH` (including the kiosk punch) must carry the CSRF token, or Laravel answers `419`. The bundled components rely on the app's global `axios`, which sends `X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie automatically; also keep `<meta name="csrf-token" content="{{ csrf_token() }}">` in the layout if your `bootstrap.js` sets `X-CSRF-TOKEN` from it. A kiosk page left open longer than the session lifetime gets `419` until it is reloaded.
+- **Client IP (trusted proxies):** stored from `$request->ip()`. Behind a proxy, load balancer or Docker ingress, configure Laravel's trusted proxies (Laravel 11: `->withMiddleware(fn ($m) => $m->trustProxies(at: [...]))` in `bootstrap/app.php`), or every punch records the proxy IP. Never trust all proxies on a host reachable directly from the internet: clients could then forge `X-Forwarded-For`.
+- **Locked vs unknown code (429 vs 422):** an unknown code and a wrong PIN both answer `422` `invalid_credentials`. A locked employee answers `429` `too_many_attempts`, which reveals that the code exists. Accepted trade-off: reaching a lock takes `max_failed_attempts` wrong PINs, which the per-device limit slows down, and telling the employee to wait is more useful at the kiosk than a misleading "invalid PIN".
 - **Append-only punches and bulk queries:** `PunchEvent` refuses model updates and deletes, but query-builder mass operations (`PunchEvent::query()->update()`/`->delete()`) bypass model methods. For a hard guarantee, connect the app with a database user that has no `UPDATE`/`DELETE` privilege on `punch_events` (or add a database trigger that rejects them).
 
 ## Testing

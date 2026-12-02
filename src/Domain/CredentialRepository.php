@@ -11,6 +11,9 @@ interface CredentialRepository
 
     public function findByUserId(int $userId): ?Credential;
 
+    /** @return list<Credential> ordered by employee code */
+    public function all(): array;
+
     /** Creates or replaces the credential; failed attempts and lock are cleared. */
     public function put(int $userId, string $employeeCode, string $pinHash): Credential;
 

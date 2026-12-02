@@ -12,7 +12,8 @@ use Sd\TimeClock\Domain\Exceptions\NotClockedIn;
 use Sd\TimeClock\Domain\Exceptions\PunchRejected;
 
 /**
- * Maps refused punches to `{message, code}` JSON with a stable code.
+ * Maps refused punches to `{message, code}` JSON with a stable code and a
+ * message translated to the app locale.
  */
 final class PunchErrorResponse
 {
@@ -27,6 +28,15 @@ final class PunchErrorResponse
             default => [422, 'punch_rejected'],
         };
 
-        return new JsonResponse(['message' => $error->getMessage(), 'code' => $code], $status);
+        return new JsonResponse(['message' => self::message($code, $error->getMessage()), 'code' => $code], $status);
+    }
+
+    /** Translated message for the code (`time-clock::messages.errors.*`). */
+    private static function message(string $code, string $fallback): string
+    {
+        $key = 'time-clock::messages.errors.'.$code;
+        $message = __($key);
+
+        return is_string($message) && $message !== $key ? $message : $fallback;
     }
 }

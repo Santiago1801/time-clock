@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\ServiceProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Sd\TimeClock\Domain\Clock;
 use Sd\TimeClock\Domain\Punch;
@@ -16,6 +17,7 @@ use Sd\TimeClock\Infrastructure\EloquentPunchEventRepository;
 use Sd\TimeClock\Infrastructure\SystemClock;
 use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\Tests\TestCase;
+use Sd\TimeClock\TimeClockServiceProvider;
 
 final class ServiceProviderTest extends TestCase
 {
@@ -66,6 +68,11 @@ final class ServiceProviderTest extends TestCase
             'POST time-clock/devices/{device}/revoke',
             'PUT time-clock/credentials/{user}',
             'POST time-clock/credentials/{user}/unlock',
+            'GET|HEAD time-clock/device',
+            'GET|HEAD time-clock/credentials',
+            'GET|HEAD time-clock/employees',
+            'GET|HEAD time-clock/report',
+            'GET|HEAD time-clock/report/export',
         ], $routes->keys()->all());
 
         foreach ($routes as $uri => $middleware) {
@@ -74,6 +81,31 @@ final class ServiceProviderTest extends TestCase
 
         $this->assertNotContains('auth', $routes['POST time-clock/punch'], 'Punching must not depend on the session user.');
         $this->assertContains('auth', $routes['GET|HEAD time-clock/devices']);
+        $this->assertNotContains('auth', $routes['GET|HEAD time-clock/device'], 'The kiosk checks enrollment without a login.');
+        $this->assertContains('auth', $routes['GET|HEAD time-clock/report/export']);
+    }
+
+    #[Test]
+    public function it_merges_the_stage_three_config_defaults(): void
+    {
+        $this->assertSame(93, config('time-clock.report_max_days'));
+    }
+
+    #[Test]
+    public function it_publishes_the_vue_components_translations_and_config(): void
+    {
+        $assets = ServiceProvider::pathsToPublish(TimeClockServiceProvider::class, 'time-clock-assets');
+        $this->assertCount(1, $assets);
+        $this->assertSame(realpath(__DIR__.'/../../resources/js'), realpath((string) array_key_first($assets)));
+        $this->assertSame(resource_path('assets/js/vendor/time-clock'), array_values($assets)[0]);
+
+        foreach (['TimeClockPunchModal.vue', 'TimeClockReport.vue', 'TimeClockAdmin.vue'] as $component) {
+            $this->assertFileExists(__DIR__.'/../../resources/js/components/'.$component);
+        }
+        $this->assertFileExists(__DIR__.'/../../resources/js/messages/es.js');
+
+        $lang = ServiceProvider::pathsToPublish(TimeClockServiceProvider::class, 'time-clock-lang');
+        $this->assertSame([lang_path('vendor/time-clock')], array_values($lang));
     }
 
     #[Test]

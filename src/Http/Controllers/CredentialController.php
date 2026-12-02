@@ -4,8 +4,10 @@ namespace Sd\TimeClock\Http\Controllers;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
+use Sd\TimeClock\Application\EmployeeListing;
 use Sd\TimeClock\Application\ManageCredentials;
 use Sd\TimeClock\Http\Requests\SetCredentialRequest;
+use Sd\TimeClock\Http\Time;
 
 /**
  * Admin endpoints for employee codes and PINs.
@@ -14,6 +16,17 @@ final class CredentialController
 {
     public function __construct(private readonly ManageCredentials $credentials)
     {
+    }
+
+    /** Employees with a credential and their lock state. Never the PIN hash. */
+    public function index(EmployeeListing $listing): JsonResponse
+    {
+        return new JsonResponse([
+            'credentials' => array_map(
+                fn (array $row) => array_merge($row, ['locked_until' => Time::iso($row['locked_until'])]),
+                $listing->credentials(),
+            ),
+        ]);
     }
 
     public function update(SetCredentialRequest $request, int $user): JsonResponse

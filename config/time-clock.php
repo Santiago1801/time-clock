@@ -62,4 +62,9 @@ return [
     */
     'device_max_attempts_per_minute' => (int) env('TIME_CLOCK_DEVICE_MAX_ATTEMPTS_PER_MINUTE', 10),
 
+    /*
+    | Longest report / export range, in days (inclusive).
+    */
+    'report_max_days' => (int) env('TIME_CLOCK_REPORT_MAX_DAYS', 93),
+
 ];

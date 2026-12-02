@@ -5,6 +5,7 @@ namespace Sd\TimeClock\Tests;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Maatwebsite\Excel\ExcelServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\TimeClockServiceProvider;
@@ -21,7 +22,7 @@ abstract class TestCase extends Orchestra
 
     protected function getPackageProviders($app): array
     {
-        return [TimeClockServiceProvider::class];
+        return [ExcelServiceProvider::class, TimeClockServiceProvider::class];
     }
 
     protected function defineEnvironment($app): void

@@ -36,6 +36,10 @@ final class AdminAuthorizationTest extends TestCase
         yield 'revoke' => ['POST', '/time-clock/devices/{device}/revoke', [], 200];
         yield 'set credentials' => ['PUT', '/time-clock/credentials/{user}', ['employee_code' => 'E-200', 'pin' => '4321'], 200];
         yield 'unlock' => ['POST', '/time-clock/credentials/{user}/unlock', [], 200];
+        yield 'list credentials' => ['GET', '/time-clock/credentials', [], 200];
+        yield 'search employees' => ['GET', '/time-clock/employees?q=Ana', [], 200];
+        yield 'report' => ['GET', '/time-clock/report?start=2026-12-01&end=2026-12-02', [], 200];
+        yield 'export' => ['GET', '/time-clock/report/export?start=2026-12-01&end=2026-12-02', [], 200];
     }
 
     #[Test]
