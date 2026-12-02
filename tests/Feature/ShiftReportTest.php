@@ -2,10 +2,18 @@
 
 namespace Sd\TimeClock\Tests\Feature;
 
+use Carbon\CarbonImmutable;
 use PHPUnit\Framework\Attributes\Test;
+use Sd\TimeClock\Application\CorrectPunches;
+use Sd\TimeClock\Application\Correction;
 use Sd\TimeClock\Application\EmployeeReport;
 use Sd\TimeClock\Application\ShiftReport;
+use Sd\TimeClock\Domain\AdjustmentAction;
+use Sd\TimeClock\Domain\PunchSource;
+use Sd\TimeClock\Domain\PunchType;
+use Sd\TimeClock\Domain\ReviewReason;
 use Sd\TimeClock\Domain\Shift;
+use Sd\TimeClock\Models\PunchEvent;
 use Sd\TimeClock\Tests\Support\InteractsWithTimeClock;
 use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\Tests\TestCase;
@@ -186,6 +194,149 @@ final class ShiftReportTest extends TestCase
         $this->punchAtLocal($this->ana, 'out', '2026-12-01 06:00');
 
         $this->assertSame([], $this->report('2026-12-01', '2026-12-01'));
+    }
+
+    #[Test]
+    public function totals_use_the_effective_times_and_expose_the_original_ones(): void
+    {
+        $in = $this->punchAtLocal($this->ana, 'in', '2026-12-01 08:10');
+        $this->punchAtLocal($this->ana, 'out', '2026-12-01 16:00');
+        $this->correct([Correction::retime($in->id, $this->local('2026-12-01 08:00'))], 'Badge reader was down');
+
+        $report = $this->report('2026-12-01', '2026-12-01');
+        $shift = $report[0]->shifts[0];
+
+        $this->assertSame([['2026-12-01T08:00:00-06:00', '2026-12-01T16:00:00-06:00', 480, false]], $this->rows($report[0]));
+        $this->assertSame(480, $report[0]->totalMinutes);
+        $this->assertTrue($shift->isAdjusted());
+        $this->assertSame('2026-12-01T08:10:00-06:00', $shift->punches[0]->originalAt->format(DATE_ATOM));
+        $this->assertSame('2026-12-01T08:00:00-06:00', $shift->punches[0]->effectiveAt->format(DATE_ATOM));
+        $this->assertTrue($shift->punches[0]->isRetimed());
+        $this->assertFalse($shift->punches[1]->isAdjusted());
+
+        $adjustment = $shift->adjustments()[0];
+        $this->assertSame(AdjustmentAction::Retime, $adjustment->action);
+        $this->assertSame('Badge reader was down', $adjustment->reason);
+        $this->assertSame('Admin', $adjustment->authorName);
+        $this->assertSame('2026-12-02T08:00:00-06:00', $adjustment->createdAt->format(DATE_ATOM));
+    }
+
+    #[Test]
+    public function an_added_out_closes_an_open_shift(): void
+    {
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 08:00');
+        $this->correct([Correction::add(PunchType::Out, $this->local('2026-12-01 16:00'))], 'Forgot to clock out');
+
+        $report = $this->report('2026-12-01', '2026-12-01');
+
+        $this->assertSame([['2026-12-01T08:00:00-06:00', '2026-12-01T16:00:00-06:00', 480, false]], $this->rows($report[0]));
+        $this->assertSame(PunchSource::Added, $report[0]->shifts[0]->punches[1]->source);
+        $this->assertNull($report[0]->shifts[0]->punches[1]->originalAt);
+    }
+
+    #[Test]
+    public function a_shift_made_only_of_added_punches_is_reported(): void
+    {
+        $this->correct([
+            Correction::add(PunchType::In, $this->local('2026-12-01 08:00')),
+            Correction::add(PunchType::Out, $this->local('2026-12-01 12:00')),
+        ], 'Forgot both punches');
+
+        $report = $this->report('2026-12-01', '2026-12-01');
+
+        $this->assertSame('Ana', $report[0]->name);
+        $this->assertSame(240, $report[0]->totalMinutes);
+    }
+
+    #[Test]
+    public function a_voided_out_reopens_the_shift_and_stays_visible(): void
+    {
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 08:00');
+        $out = $this->punchAtLocal($this->ana, 'out', '2026-12-01 08:01');
+        $this->correct([
+            Correction::void($out->id),
+            Correction::add(PunchType::Out, $this->local('2026-12-01 17:00')),
+        ], 'Pressed out by mistake');
+
+        $shift = $this->report('2026-12-01', '2026-12-01')[0]->shifts[0];
+
+        $this->assertSame(540, $shift->durationMinutes);
+        $this->assertSame(['event:1', 'event:2', 'adjustment:2'], array_map(fn ($p) => $p->key(), $shift->punches));
+        $this->assertTrue($shift->punches[1]->voided);
+    }
+
+    #[Test]
+    public function a_punch_stored_as_needs_review_flags_its_shift_until_confirmed(): void
+    {
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 08:00');
+        $flagged = PunchEvent::query()->create([
+            'user_id' => $this->ana->id,
+            'type' => 'out',
+            'occurred_at' => $this->local('2026-12-01 16:00'),
+            'status' => 'needs_review',
+        ]);
+
+        $shift = $this->report('2026-12-01', '2026-12-01')[0]->shifts[0];
+        $this->assertSame([ReviewReason::FlaggedPunch], $shift->reviewReasons);
+        $this->assertTrue($shift->needsReview);
+
+        $this->correct([Correction::confirm($flagged->id)], 'Checked the camera');
+
+        $shift = $this->report('2026-12-01', '2026-12-01')[0]->shifts[0];
+        $this->assertSame([], $shift->reviewReasons);
+        $this->assertFalse($shift->needsReview);
+    }
+
+    #[Test]
+    public function review_reasons_cover_open_and_unmatched_shifts(): void
+    {
+        $this->clock->travelTo($this->clock->now()->addDays(5));
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 08:00');
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 10:00');
+
+        $shifts = $this->report('2026-12-01', '2026-12-01')[0]->shifts;
+
+        $this->assertSame([ReviewReason::UnmatchedIn], $shifts[0]->reviewReasons);
+        $this->assertSame([ReviewReason::OpenTooLong], $shifts[1]->reviewReasons);
+    }
+
+    #[Test]
+    public function an_overnight_shift_with_a_retimed_out_is_reported_whole(): void
+    {
+        $this->punchAtLocal($this->ana, 'in', '2026-12-01 22:00');
+        $out = $this->punchAtLocal($this->ana, 'out', '2026-12-02 06:30');
+        $this->correct([Correction::retime($out->id, $this->local('2026-12-02 06:00'))], 'Left at six');
+
+        $report = $this->report('2026-12-01', '2026-12-01');
+
+        $this->assertSame([['2026-12-01T22:00:00-06:00', '2026-12-02T06:00:00-06:00', 480, false]], $this->rows($report[0]));
+        $this->assertSame('2026-12-02T06:30:00-06:00', $report[0]->shifts[0]->punches[1]->originalAt->format(DATE_ATOM));
+    }
+
+    #[Test]
+    public function a_punch_retimed_into_the_range_is_reported_there(): void
+    {
+        $in = $this->punchAtLocal($this->ana, 'in', '2026-11-30 23:50');
+        $this->punchAtLocal($this->ana, 'out', '2026-12-01 08:00');
+        $this->correct([Correction::retime($in->id, $this->local('2026-12-01 00:10'))], 'Arrived after midnight');
+
+        $this->assertSame([['2026-12-01T00:10:00-06:00', '2026-12-01T08:00:00-06:00', 470, false]], $this->rows($this->report('2026-12-01', '2026-12-01')[0]));
+        $this->assertSame([], $this->report('2026-11-30', '2026-11-30'));
+    }
+
+    /**
+     * @param  list<Correction>  $corrections
+     */
+    private function correct(array $corrections, string $reason): void
+    {
+        $admin = User::query()->where('name', 'Admin')->first() ?? User::named('Admin');
+
+        $this->app->make(CorrectPunches::class)->handle($this->ana->id, $admin->id, $reason, $corrections);
+    }
+
+    private function local(string $local): CarbonImmutable
+    {
+        return CarbonImmutable::parse($local, 'America/Costa_Rica');
     }
 
     /**

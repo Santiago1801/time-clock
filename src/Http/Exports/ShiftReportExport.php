@@ -8,9 +8,12 @@ use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use Sd\TimeClock\Application\EmployeeReport;
+use Sd\TimeClock\Domain\AppliedAdjustment;
+use Sd\TimeClock\Domain\Shift;
 
 /**
- * One row per shift: employee, code, date, in, out, hours, needs review.
+ * One row per shift: employee, code, date, in, out, hours, needs review,
+ * adjusted, adjustment notes ("Action: reason (author)", `; `-separated).
  * Times are already in the report timezone. `out` carries its date when the
  * shift ends on another day. Open shifts have no `out` and no hours.
  */
@@ -30,12 +33,12 @@ final class ShiftReportExport implements FromArray, WithHeadings, WithColumnForm
     {
         return array_map(
             fn (string $column) => __('time-clock::messages.export.'.$column),
-            ['employee', 'code', 'date', 'in', 'out', 'hours', 'needs_review'],
+            ['employee', 'code', 'date', 'in', 'out', 'hours', 'needs_review', 'adjusted', 'adjustment_notes'],
         );
     }
 
     /**
-     * @return list<array{string, string, string, string, string, ?float, string}>
+     * @return list<array{string, string, string, string, string, ?float, string, string, string}>
      */
     public function array(): array
     {
@@ -58,12 +61,29 @@ final class ShiftReportExport implements FromArray, WithHeadings, WithColumnForm
                     $shift->start->format('H:i'),
                     $out,
                     $shift->durationMinutes === null ? null : round($shift->durationMinutes / 60, 2),
-                    __($shift->needsReview ? 'time-clock::messages.export.yes' : 'time-clock::messages.export.no'),
+                    $this->yesNo($shift->needsReview),
+                    $this->yesNo($shift->isAdjusted()),
+                    $this->notes($shift),
                 ];
             }
         }
 
         return $rows;
+    }
+
+    private function yesNo(bool $value): string
+    {
+        return __($value ? 'time-clock::messages.export.yes' : 'time-clock::messages.export.no');
+    }
+
+    private function notes(Shift $shift): string
+    {
+        return implode('; ', array_map(fn (AppliedAdjustment $adjustment) => sprintf(
+            '%s: %s%s',
+            __('time-clock::messages.export.actions.'.$adjustment->action->value),
+            $adjustment->reason,
+            $adjustment->authorName === null ? '' : ' ('.$adjustment->authorName.')',
+        ), $shift->adjustments()));
     }
 
     /**

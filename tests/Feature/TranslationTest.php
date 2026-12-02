@@ -61,6 +61,27 @@ final class TranslationTest extends TestCase
     }
 
     #[Test]
+    public function correction_errors_are_translated_to_the_app_locale(): void
+    {
+        $this->freezeClock();
+        $this->app->setLocale('es');
+        $admin = User::named('Admin');
+        Gate::define('time-clock.admin', fn (User $user) => $user->is($admin));
+        $this->punchAtLocal($admin, 'in', '2026-12-01 08:00');
+
+        $this->actingAs($admin)
+            ->postJson('/time-clock/adjustments', ['action' => 'add', 'user_id' => $admin->id, 'type' => 'out', 'occurred_at' => '2026-12-01T16:00', 'reason' => 'Olvidé marcar'])
+            ->assertForbidden()
+            ->assertExactJson(['message' => 'Un administrador no puede corregir sus propias marcas.', 'code' => 'self_adjustment']);
+
+        config()->set('time-clock.allow_self_adjustment', true);
+        $this->actingAs($admin)
+            ->postJson('/time-clock/adjustments', ['action' => 'add', 'user_id' => $admin->id, 'type' => 'in', 'occurred_at' => '2026-09-01T08:00', 'reason' => 'Olvidé marcar'])
+            ->assertStatus(422)
+            ->assertExactJson(['message' => 'No se pueden corregir marcas de hace más de 62 días.', 'code' => 'too_old']);
+    }
+
+    #[Test]
     public function english_is_the_default(): void
     {
         $this->freezeClock();

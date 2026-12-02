@@ -10,18 +10,21 @@ use Sd\TimeClock\Domain\Clock;
 use Sd\TimeClock\Domain\CredentialRepository;
 use Sd\TimeClock\Domain\DeviceAttemptLimiter;
 use Sd\TimeClock\Domain\DeviceRepository;
+use Sd\TimeClock\Application\CorrectPunches;
 use Sd\TimeClock\Application\ShiftReport;
 use Sd\TimeClock\Domain\EmployeeDirectory;
 use Sd\TimeClock\Domain\EmployeeLock;
 use Sd\TimeClock\Domain\LockoutPolicy;
 use Sd\TimeClock\Domain\PinHasher;
 use Sd\TimeClock\Domain\PinPolicy;
+use Sd\TimeClock\Domain\PunchAdjustmentRepository;
 use Sd\TimeClock\Domain\PunchEventRepository;
 use Sd\TimeClock\Domain\ShiftCalculator;
 use Sd\TimeClock\Infrastructure\DatabaseEmployeeLock;
 use Sd\TimeClock\Infrastructure\EloquentCredentialRepository;
 use Sd\TimeClock\Infrastructure\EloquentDeviceRepository;
 use Sd\TimeClock\Infrastructure\EloquentEmployeeDirectory;
+use Sd\TimeClock\Infrastructure\EloquentPunchAdjustmentRepository;
 use Sd\TimeClock\Infrastructure\EloquentPunchEventRepository;
 use Sd\TimeClock\Infrastructure\LaravelPinHasher;
 use Sd\TimeClock\Infrastructure\RateLimiterDeviceAttemptLimiter;
@@ -45,6 +48,7 @@ class TimeClockServiceProvider extends ServiceProvider
 
         $this->app->singleton(Clock::class, SystemClock::class);
         $this->app->bind(PunchEventRepository::class, EloquentPunchEventRepository::class);
+        $this->app->bind(PunchAdjustmentRepository::class, EloquentPunchAdjustmentRepository::class);
         $this->app->bind(DeviceRepository::class, EloquentDeviceRepository::class);
         $this->app->bind(CredentialRepository::class, EloquentCredentialRepository::class);
         $this->app->bind(EmployeeLock::class, DatabaseEmployeeLock::class);
@@ -62,7 +66,17 @@ class TimeClockServiceProvider extends ServiceProvider
             $app->make(Clock::class),
             $app->make(EmployeeDirectory::class),
             $app->make(CredentialRepository::class),
+            $app->make(PunchAdjustmentRepository::class),
             (string) $app['config']->get('time-clock.timezone', 'UTC'),
+        ));
+        $this->app->bind(CorrectPunches::class, fn ($app) => new CorrectPunches(
+            $app->make(PunchEventRepository::class),
+            $app->make(PunchAdjustmentRepository::class),
+            $app->make(EmployeeLock::class),
+            $app->make(Clock::class),
+            (int) $app['config']->get('time-clock.adjustment_max_age_days', 62),
+            (int) $app['config']->get('time-clock.adjustment_reason_min_length', 5),
+            (bool) $app['config']->get('time-clock.allow_self_adjustment', false),
         ));
         $this->app->bind(PinPolicy::class, fn ($app) => new PinPolicy(
             (int) $app['config']->get('time-clock.pin_min_length', 4),

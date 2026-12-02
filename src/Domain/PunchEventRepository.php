@@ -19,6 +19,21 @@ interface PunchEventRepository
      */
     public function between(DateTimeImmutable $from, DateTimeImmutable $until, ?int $userId = null): array;
 
+    /**
+     * Every punch of the user, oldest first.
+     *
+     * @return list<Punch>
+     */
+    public function allForUser(int $userId): array;
+
+    /**
+     * Punches by id, oldest first; unknown ids are absent.
+     *
+     * @param  list<int>  $ids
+     * @return list<Punch>
+     */
+    public function findMany(array $ids): array;
+
     /** The user's first punch at or after the instant, or null. */
     public function firstForUserFrom(int $userId, DateTimeImmutable $from): ?Punch;
 

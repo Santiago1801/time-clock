@@ -40,6 +40,7 @@ final class AdminAuthorizationTest extends TestCase
         yield 'search employees' => ['GET', '/time-clock/employees?q=Ana', [], 200];
         yield 'report' => ['GET', '/time-clock/report?start=2026-12-01&end=2026-12-02', [], 200];
         yield 'export' => ['GET', '/time-clock/report/export?start=2026-12-01&end=2026-12-02', [], 200];
+        yield 'corrections log' => ['GET', '/time-clock/adjustments?start=2026-12-01&end=2026-12-02', [], 200];
     }
 
     #[Test]

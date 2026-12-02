@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Sd\TimeClock\Http\Controllers\AdjustmentController;
 use Sd\TimeClock\Http\Controllers\CredentialController;
 use Sd\TimeClock\Http\Controllers\DeviceController;
 use Sd\TimeClock\Http\Controllers\DeviceStatusController;
@@ -33,4 +34,8 @@ Route::middleware(['auth', AuthorizeAdmin::class])->group(function () {
 
     Route::get('report', [ReportController::class, 'index'])->name('report');
     Route::get('report/export', [ReportController::class, 'export'])->name('report.export');
+
+    // Audited corrections: append-only, author = the authenticated admin.
+    Route::post('adjustments', [AdjustmentController::class, 'store'])->name('adjustments.store');
+    Route::get('adjustments', [AdjustmentController::class, 'index'])->name('adjustments.index');
 });

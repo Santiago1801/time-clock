@@ -67,4 +67,17 @@ return [
     */
     'report_max_days' => (int) env('TIME_CLOCK_REPORT_MAX_DAYS', 93),
 
+    /*
+    | Audited corrections. Times (and the punch being voided or retimed)
+    | cannot be older than this many days, nor in the future.
+    */
+    'adjustment_max_age_days' => (int) env('TIME_CLOCK_ADJUSTMENT_MAX_AGE_DAYS', 62),
+
+    'adjustment_reason_min_length' => (int) env('TIME_CLOCK_ADJUSTMENT_REASON_MIN_LENGTH', 5),
+
+    /*
+    | Anti-fraud: by default an admin cannot correct their own punches.
+    */
+    'allow_self_adjustment' => (bool) env('TIME_CLOCK_ALLOW_SELF_ADJUSTMENT', false),
+
 ];

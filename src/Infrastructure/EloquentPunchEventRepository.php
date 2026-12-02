@@ -35,6 +35,32 @@ final class EloquentPunchEventRepository implements PunchEventRepository
             ->all();
     }
 
+    public function allForUser(int $userId): array
+    {
+        return PunchEvent::query()
+            ->where('user_id', $userId)
+            ->orderBy('occurred_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (PunchEvent $event) => $this->toDomain($event))
+            ->all();
+    }
+
+    public function findMany(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return PunchEvent::query()
+            ->whereKey(array_values(array_unique($ids)))
+            ->orderBy('occurred_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (PunchEvent $event) => $this->toDomain($event))
+            ->all();
+    }
+
     public function firstForUserFrom(int $userId, DateTimeImmutable $from): ?Punch
     {
         $event = PunchEvent::query()

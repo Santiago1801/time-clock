@@ -73,6 +73,8 @@ final class ServiceProviderTest extends TestCase
             'GET|HEAD time-clock/employees',
             'GET|HEAD time-clock/report',
             'GET|HEAD time-clock/report/export',
+            'POST time-clock/adjustments',
+            'GET|HEAD time-clock/adjustments',
         ], $routes->keys()->all());
 
         foreach ($routes as $uri => $middleware) {
@@ -83,6 +85,16 @@ final class ServiceProviderTest extends TestCase
         $this->assertContains('auth', $routes['GET|HEAD time-clock/devices']);
         $this->assertNotContains('auth', $routes['GET|HEAD time-clock/device'], 'The kiosk checks enrollment without a login.');
         $this->assertContains('auth', $routes['GET|HEAD time-clock/report/export']);
+        $this->assertContains('auth', $routes['POST time-clock/adjustments']);
+        $this->assertContains('auth', $routes['GET|HEAD time-clock/adjustments']);
+    }
+
+    #[Test]
+    public function it_merges_the_stage_four_config_defaults(): void
+    {
+        $this->assertSame(62, config('time-clock.adjustment_max_age_days'));
+        $this->assertSame(5, config('time-clock.adjustment_reason_min_length'));
+        $this->assertFalse(config('time-clock.allow_self_adjustment'));
     }
 
     #[Test]

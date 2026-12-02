@@ -48,8 +48,16 @@ final class ReportEndpointTest extends TestCase
                     'employee_code' => 'E-100',
                     'total_minutes' => 750,
                     'shifts' => [
-                        ['start' => '2026-12-01T08:00:00-06:00', 'end' => '2026-12-01T12:30:00-06:00', 'minutes' => 270, 'needs_review' => false],
-                        ['start' => '2026-12-01T22:00:00-06:00', 'end' => '2026-12-02T06:00:00-06:00', 'minutes' => 480, 'needs_review' => false],
+                        [
+                            'start' => '2026-12-01T08:00:00-06:00', 'end' => '2026-12-01T12:30:00-06:00', 'minutes' => 270,
+                            'needs_review' => false, 'review_reasons' => [], 'adjusted' => false, 'adjustments' => [],
+                            'punches' => [$this->punchJson(3, 'in', '2026-12-01T08:00:00-06:00'), $this->punchJson(4, 'out', '2026-12-01T12:30:00-06:00')],
+                        ],
+                        [
+                            'start' => '2026-12-01T22:00:00-06:00', 'end' => '2026-12-02T06:00:00-06:00', 'minutes' => 480,
+                            'needs_review' => false, 'review_reasons' => [], 'adjusted' => false, 'adjustments' => [],
+                            'punches' => [$this->punchJson(1, 'in', '2026-12-01T22:00:00-06:00'), $this->punchJson(2, 'out', '2026-12-02T06:00:00-06:00')],
+                        ],
                     ],
                 ]],
             ]);
@@ -68,6 +76,10 @@ final class ReportEndpointTest extends TestCase
                 'end' => null,
                 'minutes' => null,
                 'needs_review' => true,
+                'review_reasons' => ['open_too_long'],
+                'adjusted' => false,
+                'punches' => [$this->punchJson(1, 'in', '2026-12-01T08:00:00-06:00')],
+                'adjustments' => [],
             ])
             ->assertJsonPath('employees.0.total_minutes', 0);
     }
@@ -142,5 +154,16 @@ final class ReportEndpointTest extends TestCase
         $this->actingAs($this->admin)
             ->getJson('/time-clock/report?start=2026-12-01&end=2026-12-07')
             ->assertOk();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function punchJson(int $id, string $type, string $at): array
+    {
+        return [
+            'punch_event_id' => $id, 'adjustment_id' => null, 'type' => $type, 'source' => 'original',
+            'original_at' => $at, 'effective_at' => $at, 'adjusted' => false, 'voided' => false, 'needs_review' => false,
+        ];
     }
 }
