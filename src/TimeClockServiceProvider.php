@@ -2,11 +2,26 @@
 
 namespace Sd\TimeClock;
 
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Sd\TimeClock\Domain\Clock;
+use Sd\TimeClock\Domain\CredentialRepository;
+use Sd\TimeClock\Domain\DeviceAttemptLimiter;
+use Sd\TimeClock\Domain\DeviceRepository;
+use Sd\TimeClock\Domain\EmployeeLock;
+use Sd\TimeClock\Domain\LockoutPolicy;
+use Sd\TimeClock\Domain\PinHasher;
+use Sd\TimeClock\Domain\PinPolicy;
 use Sd\TimeClock\Domain\PunchEventRepository;
 use Sd\TimeClock\Domain\ShiftCalculator;
+use Sd\TimeClock\Infrastructure\DatabaseEmployeeLock;
+use Sd\TimeClock\Infrastructure\EloquentCredentialRepository;
+use Sd\TimeClock\Infrastructure\EloquentDeviceRepository;
 use Sd\TimeClock\Infrastructure\EloquentPunchEventRepository;
+use Sd\TimeClock\Infrastructure\LaravelPinHasher;
+use Sd\TimeClock\Infrastructure\RateLimiterDeviceAttemptLimiter;
 use Sd\TimeClock\Infrastructure\SystemClock;
 
 class TimeClockServiceProvider extends ServiceProvider
@@ -15,24 +30,68 @@ class TimeClockServiceProvider extends ServiceProvider
 
     private const MIGRATIONS = __DIR__.'/../database/migrations';
 
+    private const ROUTES = __DIR__.'/../routes/web.php';
+
     public function register(): void
     {
         $this->mergeConfigFrom(self::CONFIG, 'time-clock');
 
         $this->app->singleton(Clock::class, SystemClock::class);
         $this->app->bind(PunchEventRepository::class, EloquentPunchEventRepository::class);
+        $this->app->bind(DeviceRepository::class, EloquentDeviceRepository::class);
+        $this->app->bind(CredentialRepository::class, EloquentCredentialRepository::class);
+        $this->app->bind(EmployeeLock::class, DatabaseEmployeeLock::class);
+        $this->app->bind(PinHasher::class, LaravelPinHasher::class);
+
+        // Config-driven services are rebuilt on every resolve so runtime
+        // config changes apply.
         $this->app->bind(ShiftCalculator::class, fn ($app) => new ShiftCalculator(
             (int) $app['config']->get('time-clock.open_shift_review_hours', 16),
+        ));
+        $this->app->bind(PinPolicy::class, fn ($app) => new PinPolicy(
+            (int) $app['config']->get('time-clock.pin_min_length', 4),
+            (int) $app['config']->get('time-clock.pin_max_length', 8),
+        ));
+        $this->app->bind(LockoutPolicy::class, fn ($app) => new LockoutPolicy(
+            (int) $app['config']->get('time-clock.max_failed_attempts', 5),
+            (int) $app['config']->get('time-clock.lockout_minutes', 15),
+        ));
+        $this->app->bind(DeviceAttemptLimiter::class, fn ($app) => new RateLimiterDeviceAttemptLimiter(
+            $app->make(RateLimiter::class),
+            (int) $app['config']->get('time-clock.device_max_attempts_per_minute', 10),
         ));
     }
 
     public function boot(): void
     {
         $this->loadMigrationsFrom(self::MIGRATIONS);
+        $this->registerRoutes();
+
+        // After every provider booted, so an ability defined by the app wins.
+        $this->app->booted(function () {
+            $gate = $this->app->make(Gate::class);
+            $ability = (string) config('time-clock.admin_ability');
+
+            if (! $gate->has($ability)) {
+                $gate->define($ability, fn () => false);
+            }
+        });
 
         if ($this->app->runningInConsole()) {
             $this->publishes([self::CONFIG => config_path('time-clock.php')], 'time-clock-config');
             $this->publishesMigrations([self::MIGRATIONS => database_path('migrations')], 'time-clock-migrations');
         }
+    }
+
+    private function registerRoutes(): void
+    {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        Route::prefix((string) config('time-clock.route_prefix', 'time-clock'))
+            ->middleware((array) config('time-clock.middleware', ['web']))
+            ->name('time-clock.')
+            ->group(self::ROUTES);
     }
 }

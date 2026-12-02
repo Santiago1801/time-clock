@@ -3,6 +3,8 @@
 namespace Sd\TimeClock\Tests\Feature;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
 use Sd\TimeClock\Domain\Clock;
@@ -12,6 +14,7 @@ use Sd\TimeClock\Domain\PunchType;
 use Sd\TimeClock\Domain\ShiftCalculator;
 use Sd\TimeClock\Infrastructure\EloquentPunchEventRepository;
 use Sd\TimeClock\Infrastructure\SystemClock;
+use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\Tests\TestCase;
 
 final class ServiceProviderTest extends TestCase
@@ -19,9 +22,58 @@ final class ServiceProviderTest extends TestCase
     #[Test]
     public function it_merges_the_default_config(): void
     {
-        $this->assertSame('App\\User', config('time-clock.user_model'));
+        // The test case points `user_model` at a test model; check the shipped default.
+        $this->assertSame('App\\User', (require __DIR__.'/../../config/time-clock.php')['user_model']);
+        $this->assertNotNull(config('time-clock.user_model'));
         $this->assertSame(16, config('time-clock.open_shift_review_hours'));
         $this->assertSame(self::APP_TIMEZONE, config('time-clock.timezone'));
+    }
+
+    #[Test]
+    public function it_merges_the_stage_two_config_defaults(): void
+    {
+        $this->assertSame('time-clock', config('time-clock.route_prefix'));
+        $this->assertSame(['web'], config('time-clock.middleware'));
+        $this->assertSame('time-clock.admin', config('time-clock.admin_ability'));
+        $this->assertSame('time_clock_device', config('time-clock.device_cookie'));
+        $this->assertSame(60 * 24 * 365 * 5, config('time-clock.device_cookie_minutes'));
+        $this->assertSame(4, config('time-clock.pin_min_length'));
+        $this->assertSame(8, config('time-clock.pin_max_length'));
+        $this->assertSame(5, config('time-clock.max_failed_attempts'));
+        $this->assertSame(15, config('time-clock.lockout_minutes'));
+        $this->assertSame(10, config('time-clock.device_max_attempts_per_minute'));
+    }
+
+    #[Test]
+    public function it_denies_the_admin_ability_unless_the_app_defines_it(): void
+    {
+        $this->assertTrue(Gate::has('time-clock.admin'));
+        $this->assertFalse(Gate::forUser(User::named('Anyone'))->allows('time-clock.admin'));
+    }
+
+    #[Test]
+    public function it_registers_the_routes_with_the_configured_prefix_and_middleware(): void
+    {
+        $routes = collect(Route::getRoutes()->getRoutes())
+            ->filter(fn ($route) => str_starts_with($route->uri(), 'time-clock/'))
+            ->mapWithKeys(fn ($route) => [implode('|', $route->methods()).' '.$route->uri() => $route->gatherMiddleware()]);
+
+        $this->assertEqualsCanonicalizing([
+            'POST time-clock/punch',
+            'POST time-clock/devices/enroll',
+            'GET|HEAD time-clock/devices',
+            'PATCH time-clock/devices/{device}',
+            'POST time-clock/devices/{device}/revoke',
+            'PUT time-clock/credentials/{user}',
+            'POST time-clock/credentials/{user}/unlock',
+        ], $routes->keys()->all());
+
+        foreach ($routes as $uri => $middleware) {
+            $this->assertContains('web', $middleware, $uri);
+        }
+
+        $this->assertNotContains('auth', $routes['POST time-clock/punch'], 'Punching must not depend on the session user.');
+        $this->assertContains('auth', $routes['GET|HEAD time-clock/devices']);
     }
 
     #[Test]
@@ -51,6 +103,12 @@ final class ServiceProviderTest extends TestCase
         $this->assertTrue(Schema::hasTable('punch_events'));
         $this->assertTrue(Schema::hasColumns('punch_events', [
             'id', 'user_id', 'type', 'occurred_at', 'device_id', 'ip', 'status', 'created_at', 'updated_at',
+        ]));
+        $this->assertTrue(Schema::hasColumns('time_clock_devices', [
+            'id', 'name', 'token_hash', 'last_used_at', 'revoked_at', 'enrolled_by', 'created_at', 'updated_at',
+        ]));
+        $this->assertTrue(Schema::hasColumns('time_clock_credentials', [
+            'id', 'user_id', 'employee_code', 'pin_hash', 'failed_attempts', 'locked_until', 'created_at', 'updated_at',
         ]));
     }
 

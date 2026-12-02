@@ -2,8 +2,11 @@
 
 namespace Sd\TimeClock\Tests;
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase as Orchestra;
+use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\TimeClockServiceProvider;
 
 /**
@@ -29,5 +32,26 @@ abstract class TestCase extends Orchestra
             'database' => ':memory:',
             'prefix' => '',
         ]);
+
+        // Needed by EncryptCookies in the `web` group.
+        $app['config']->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
+
+        $app['config']->set('time-clock.user_model', User::class);
+        $app['config']->set('auth.providers.users.model', User::class);
+    }
+
+    protected function afterRefreshingDatabase(): void
+    {
+        // Minimal `users` table, standing in for the consumer app's.
+        if (! Schema::hasTable('users')) {
+            Schema::create('users', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+                $table->string('email')->unique();
+                $table->string('password');
+                $table->rememberToken();
+                $table->timestamps();
+            });
+        }
     }
 }
