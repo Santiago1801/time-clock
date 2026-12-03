@@ -11,8 +11,11 @@ use Sd\TimeClock\Tests\Support\User;
 use Sd\TimeClock\TimeClockServiceProvider;
 
 /**
- * The app timezone comes from APP_TIMEZONE in phpunit.xml.dist
- * (America/Costa_Rica), so the PHP default timezone is not UTC in tests.
+ * Tests run with the app timezone set to America/Costa_Rica, so the PHP
+ * default timezone is not UTC and UTC storage is really exercised.
+ *
+ * Laravel 11's skeleton reads APP_TIMEZONE (phpunit.xml.dist); Laravel 12's
+ * hardcodes 'UTC', so defineEnvironment() also sets it explicitly.
  */
 abstract class TestCase extends Orchestra
 {
@@ -27,6 +30,10 @@ abstract class TestCase extends Orchestra
 
     protected function defineEnvironment($app): void
     {
+        $app['config']->set('app.timezone', self::APP_TIMEZONE);
+        $app['config']->set('time-clock.timezone', self::APP_TIMEZONE);
+        date_default_timezone_set(self::APP_TIMEZONE);
+
         $app['config']->set('database.default', 'testing');
         $app['config']->set('database.connections.testing', [
             'driver' => 'sqlite',

@@ -1,6 +1,6 @@
 # Time Clock
 
-Server-side time clock (punch in / punch out) for Laravel 11 applications.
+Server-side time clock (punch in / punch out) for Laravel 11 and 12 applications.
 
 The client only sends the intent (`in` or `out`). The server stamps the time, enforces shift rules, and stores every punch as an append-only event. Shifts are derived from those events.
 
@@ -313,7 +313,7 @@ $employees = app(ShiftReport::class)->forDates('2026-12-01', '2026-12-15', userI
 - **Device rate limit:** Laravel `RateLimiter` keyed by device id, counting failed attempts (unknown code, wrong PIN, locked employee). It uses the app cache store; use a shared store (Redis, database) when running several app servers.
 - **Concurrency:** reading the last punch, checking the shift state and inserting run in one transaction holding `SELECT ... FOR UPDATE` on the employee's credential row. Employees punching through `RecordPunch` without a credential row have nothing to lock.
 - **CSRF (required):** the routes use the `web` group, so every `POST`/`PUT`/`PATCH` (including the kiosk punch) must carry the CSRF token, or Laravel answers `419`. The bundled components rely on the app's global `axios`, which sends `X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie automatically; also keep `<meta name="csrf-token" content="{{ csrf_token() }}">` in the layout if your `bootstrap.js` sets `X-CSRF-TOKEN` from it. A kiosk page left open longer than the session lifetime gets `419` until it is reloaded.
-- **Client IP (trusted proxies):** stored from `$request->ip()`. Behind a proxy, load balancer or Docker ingress, configure Laravel's trusted proxies (Laravel 11: `->withMiddleware(fn ($m) => $m->trustProxies(at: [...]))` in `bootstrap/app.php`), or every punch records the proxy IP. Never trust all proxies on a host reachable directly from the internet: clients could then forge `X-Forwarded-For`.
+- **Client IP (trusted proxies):** stored from `$request->ip()`. Behind a proxy, load balancer or Docker ingress, configure Laravel's trusted proxies (Laravel 11/12: `->withMiddleware(fn ($m) => $m->trustProxies(at: [...]))` in `bootstrap/app.php`), or every punch records the proxy IP. Never trust all proxies on a host reachable directly from the internet: clients could then forge `X-Forwarded-For`.
 - **Locked vs unknown code (429 vs 422):** an unknown code and a wrong PIN both answer `422` `invalid_credentials`. A locked employee answers `429` `too_many_attempts`, which reveals that the code exists. Accepted trade-off: reaching a lock takes `max_failed_attempts` wrong PINs, which the per-device limit slows down, and telling the employee to wait is more useful at the kiosk than a misleading "invalid PIN".
 - **Append-only punches and bulk queries:** `PunchEvent` and `PunchAdjustment` refuse model updates and deletes, but query-builder mass operations (`PunchEvent::query()->update()`/`->delete()`) bypass model methods. For a hard guarantee, connect the app with a database user that has no `UPDATE`/`DELETE` privilege on `punch_events` and `punch_adjustments` (or add database triggers that reject them).
 - **Corrections:** only admins (the Gate ability) can correct; never their own punches unless `allow_self_adjustment` is enabled; every correction keeps author, reason and server time, and the originals stay untouched.
