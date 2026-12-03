@@ -15,6 +15,8 @@ export default {
         generic: 'Something went wrong. Please try again.',
         network: 'Could not reach the server. Check the connection.',
         forbidden: 'You are not allowed to do this.',
+        // Kiosk punch still rejected with 419 after refreshing the CSRF token.
+        session_expired: 'Session expired, please try again.',
         // Punch error codes. Leave unset to show the server's translated message.
         device_not_enrolled: null,
         too_many_attempts: null,

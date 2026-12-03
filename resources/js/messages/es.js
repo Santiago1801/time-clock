@@ -14,6 +14,7 @@ export default {
         generic: 'Ocurrió un error. Intente de nuevo.',
         network: 'No se pudo contactar al servidor. Revise la conexión.',
         forbidden: 'No tiene permiso para realizar esta acción.',
+        session_expired: 'La sesión expiró, intente de nuevo.',
         device_not_enrolled: 'Este dispositivo no está registrado para el reloj marcador.',
         too_many_attempts: 'Demasiados intentos. Intente más tarde.',
         invalid_credentials: 'Código de empleado o PIN inválido.',

@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Sd\TimeClock\Http\Controllers\AdjustmentController;
 use Sd\TimeClock\Http\Controllers\CredentialController;
+use Sd\TimeClock\Http\Controllers\CsrfTokenController;
 use Sd\TimeClock\Http\Controllers\DeviceController;
 use Sd\TimeClock\Http\Controllers\DeviceStatusController;
 use Sd\TimeClock\Http\Controllers\EmployeeController;
@@ -19,6 +20,9 @@ Route::post('punch', PunchController::class)
 
 // Kiosk: is this browser an enrolled device? No login needed.
 Route::get('device', DeviceStatusController::class)->name('device.status');
+
+// Kiosk: fresh CSRF token for a page left open past the session lifetime.
+Route::get('csrf-token', CsrfTokenController::class)->name('csrf-token');
 
 Route::middleware(['auth', AuthorizeAdmin::class])->group(function () {
     Route::post('devices/enroll', [DeviceController::class, 'enroll'])->name('devices.enroll');

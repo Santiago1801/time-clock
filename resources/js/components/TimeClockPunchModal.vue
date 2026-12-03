@@ -55,6 +55,11 @@
 <script>
     // Kiosk punch. Sends only code, PIN and intent; the server stamps the time.
     // There are deliberately no date or time inputs.
+    //
+    // The kiosk page stays open all day, longer than the session lifetime, so
+    // the CSRF token is refreshed from `GET csrf-token` before a punch when it
+    // is older than `tokenRefreshMinutes` or the modal was just opened. A punch
+    // that still gets 419 refreshes the token and is retried exactly once.
     import { errorMessage, flash, format, resolveMessages, timeOf, url } from '../support';
 
     export default {
@@ -62,6 +67,7 @@
             prefix: { type: String, default: '/time-clock' },
             messages: { type: Object, default: () => ({}) },
             modalId: { type: String, default: 'timeClockPunchModal' },
+            tokenRefreshMinutes: { type: Number, default: 10 },
         },
 
         data() {
@@ -71,6 +77,8 @@
                 pin: '',
                 busy: false,
                 alert: null,
+                tokenRefreshedAt: 0,
+                tokenStale: true,
             };
         },
 
@@ -106,6 +114,7 @@
             onOpen() {
                 this.reset();
                 this.device = null;
+                this.tokenStale = true;
                 axios.get(url(this.prefix, 'device'))
                     .then(({ data }) => { this.device = data; })
                     .catch(() => { this.device = { enrolled: false }; });
@@ -125,7 +134,8 @@
                 this.alert = null;
                 const body = { employee_code: this.employeeCode, pin: this.pin, type };
 
-                axios.post(url(this.prefix, 'punch'), body)
+                this.ensureFreshToken()
+                    .then(() => this.postPunch(body))
                     .then(({ data }) => {
                         const text = format(type === 'in' ? this.m.punch.clockedIn : this.m.punch.clockedOut, {
                             name: (data.employee && data.employee.name) || '',
@@ -139,12 +149,61 @@
                         if (data.code === 'device_not_enrolled') {
                             this.device = { enrolled: false };
                         }
-                        this.notify(errorMessage(error, this.m), 'danger');
+                        const expired = error.response && error.response.status === 419;
+                        this.notify(expired ? this.m.errors.session_expired : errorMessage(error, this.m), 'danger');
                     })
                     .then(() => {
                         this.pin = ''; // never keep the PIN after an attempt
                         this.busy = false;
                     });
+            },
+
+            // Posts the punch. Only a 419 (CSRF token mismatch: the session
+            // expired) is retried, once, with a refreshed token. Any other
+            // status, and any 2xx, is final.
+            postPunch(body) {
+                const target = url(this.prefix, 'punch');
+
+                return axios.post(target, body).catch((error) => {
+                    if (!error.response || error.response.status !== 419) {
+                        throw error;
+                    }
+                    return this.refreshToken().then(
+                        () => axios.post(target, body),
+                        () => { throw error; }
+                    );
+                });
+            },
+
+            // Best effort: if the refresh fails the punch is still sent, and a
+            // 419 goes through the single retry in postPunch().
+            ensureFreshToken() {
+                const maxAge = this.tokenRefreshMinutes * 60 * 1000;
+                if (!this.tokenStale && Date.now() - this.tokenRefreshedAt < maxAge) {
+                    return Promise.resolve();
+                }
+                return this.refreshToken().catch(() => {});
+            },
+
+            refreshToken() {
+                return axios.get(url(this.prefix, 'csrf-token')).then(({ data }) => {
+                    this.applyToken(data && data.token);
+                    this.tokenRefreshedAt = Date.now();
+                    this.tokenStale = false;
+                });
+            },
+
+            // Sends the token with every later axios request and keeps the
+            // layout's meta tag in sync for other components that read it.
+            applyToken(token) {
+                if (typeof token !== 'string' || token === '') {
+                    throw new Error('Missing CSRF token');
+                }
+                axios.defaults.headers.common['X-CSRF-TOKEN'] = token;
+                const meta = document.querySelector('meta[name="csrf-token"]');
+                if (meta) {
+                    meta.setAttribute('content', token);
+                }
             },
 
             notify(message, level) {

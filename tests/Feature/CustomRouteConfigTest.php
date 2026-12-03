@@ -30,5 +30,8 @@ final class CustomRouteConfigTest extends TestCase
             ->assertCreated();
 
         $this->postJson('/time-clock/punch', [])->assertNotFound();
+
+        $this->getJson('/kiosk/clock/csrf-token')->assertOk()->assertJsonStructure(['token']);
+        $this->getJson('/time-clock/csrf-token')->assertNotFound();
     }
 }

@@ -112,6 +112,7 @@ All routes are JSON, use the `route_prefix` and the `middleware` from the config
 |---|---|---|---|---|
 | `POST` | `/time-clock/punch` | enrolled device | `employee_code`, `pin`, `type` (`in`/`out`) | `201` |
 | `GET` | `/time-clock/device` | anyone | — | `200` `{enrolled, name?}` |
+| `GET` | `/time-clock/csrf-token` | anyone | — | `200` `{token}` |
 | `POST` | `/time-clock/devices/enroll` | admin | `name` | `201` + device cookie |
 | `GET` | `/time-clock/devices` | admin | — | `200` |
 | `PATCH` | `/time-clock/devices/{id}` | admin | `name` | `200` |
@@ -148,6 +149,10 @@ Success:
 ### Device status
 
 `GET device` tells the kiosk whether the browser's cookie belongs to an enrolled, non-revoked device: `{"enrolled": true, "name": "Front desk"}` or `{"enrolled": false}`. It needs no login and does not update `last_used_at`.
+
+### CSRF token
+
+`GET csrf-token` returns the current session's CSRF token, `{"token": "..."}`, with `Cache-Control: no-store`. It needs no login and no enrolled device: the token only proves the request comes from a page of the app, never who is punching. The punch modal uses it to keep a kiosk page that stays open all day working after the session expires (see *Security notes*). The route is named `time-clock.csrf-token` and uses a controller, so `route:cache` works.
 
 ### Credentials and employees
 
@@ -254,7 +259,7 @@ Mount them in your Blade views:
 
 | Component | Props | What it does |
 |---|---|---|
-| `TimeClockPunchModal` | `prefix` (`/time-clock`), `messages`, `modalId` (`timeClockPunchModal`) | On open, checks `GET device` and blocks if not enrolled. Employee code + PIN (`type=password`, numeric keypad) and Clock in / Clock out buttons; no date or time inputs. Shows the employee name and the server time, or the error for the response `code`. The PIN is cleared after every attempt and the form after success. Emits `punched` / `failed`. |
+| `TimeClockPunchModal` | `prefix` (`/time-clock`), `messages`, `modalId` (`timeClockPunchModal`), `tokenRefreshMinutes` (`10`) | On open, checks `GET device` and blocks if not enrolled. Refreshes the CSRF token before a punch when needed and retries a `419` once (see *Security notes*). Employee code + PIN (`type=password`, numeric keypad) and Clock in / Clock out buttons; no date or time inputs. Shows the employee name and the server time, or the error for the response `code`. The PIN is cleared after every attempt and the form after success. Emits `punched` / `failed`. |
 | `TimeClockReport` | `prefix`, `messages` | Date range + employee filter, table grouped by employee with totals, needs-review and Adjusted badges, Export button with the same filters. Per shift: punches with original vs effective time, the correction trail, and a correction form (change time, void, confirm review, add missing punch, void shift, add missing shift) with a mandatory reason. A corrections log (audit) for the same filters. |
 | `TimeClockAdmin` | `prefix`, `messages` | Enroll this browser, list/rename/revoke devices (current browser marked), search employees, set code + PIN, unlock. |
 
@@ -312,7 +317,8 @@ $employees = app(ShiftReport::class)->forDates('2026-12-01', '2026-12-15', userI
 - **Lockout:** after `max_failed_attempts` consecutive wrong PINs the employee is locked for `lockout_minutes`, evaluated with the server `Clock`. A correct PIN, an admin PIN reset, or `unlock` clears it. Attempts are counted under a row lock, so parallel guesses cannot exceed the limit.
 - **Device rate limit:** Laravel `RateLimiter` keyed by device id, counting failed attempts (unknown code, wrong PIN, locked employee). It uses the app cache store; use a shared store (Redis, database) when running several app servers.
 - **Concurrency:** reading the last punch, checking the shift state and inserting run in one transaction holding `SELECT ... FOR UPDATE` on the employee's credential row. Employees punching through `RecordPunch` without a credential row have nothing to lock.
-- **CSRF (required):** the routes use the `web` group, so every `POST`/`PUT`/`PATCH` (including the kiosk punch) must carry the CSRF token, or Laravel answers `419`. The bundled components rely on the app's global `axios`, which sends `X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie automatically; also keep `<meta name="csrf-token" content="{{ csrf_token() }}">` in the layout if your `bootstrap.js` sets `X-CSRF-TOKEN` from it. A kiosk page left open longer than the session lifetime gets `419` until it is reloaded.
+- **CSRF (required):** the routes use the `web` group, so every `POST`/`PUT`/`PATCH` (including the kiosk punch) must carry the CSRF token, or Laravel answers `419`. The bundled components rely on the app's global `axios`, which sends `X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie automatically; also keep `<meta name="csrf-token" content="{{ csrf_token() }}">` in the layout if your `bootstrap.js` sets `X-CSRF-TOKEN` from it. CSRF protection stays on for the punch route; do not add it to the CSRF `except` list.
+- **Kiosk token refresh:** a kiosk page stays open longer than the session lifetime, so its token eventually goes stale. Before each punch, `TimeClockPunchModal` fetches `GET csrf-token` when the modal was just opened or the last refresh is older than `tokenRefreshMinutes` (default `10`), then sets `axios.defaults.headers.common['X-CSRF-TOKEN']` and updates `<meta name="csrf-token">` if present, so other components on the page get the fresh token too. If a punch still answers `419`, the modal refreshes the token and retries that same request once; a second failure shows `errors.session_expired`. Other errors are never retried and a successful punch is never resent. The PIN is cleared after every attempt either way. No page reload is needed.
 - **Client IP (trusted proxies):** stored from `$request->ip()`. Behind a proxy, load balancer or Docker ingress, configure Laravel's trusted proxies (Laravel 11/12: `->withMiddleware(fn ($m) => $m->trustProxies(at: [...]))` in `bootstrap/app.php`), or every punch records the proxy IP. Never trust all proxies on a host reachable directly from the internet: clients could then forge `X-Forwarded-For`.
 - **Locked vs unknown code (429 vs 422):** an unknown code and a wrong PIN both answer `422` `invalid_credentials`. A locked employee answers `429` `too_many_attempts`, which reveals that the code exists. Accepted trade-off: reaching a lock takes `max_failed_attempts` wrong PINs, which the per-device limit slows down, and telling the employee to wait is more useful at the kiosk than a misleading "invalid PIN".
 - **Append-only punches and bulk queries:** `PunchEvent` and `PunchAdjustment` refuse model updates and deletes, but query-builder mass operations (`PunchEvent::query()->update()`/`->delete()`) bypass model methods. For a hard guarantee, connect the app with a database user that has no `UPDATE`/`DELETE` privilege on `punch_events` and `punch_adjustments` (or add database triggers that reject them).

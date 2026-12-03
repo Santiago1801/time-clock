@@ -69,6 +69,7 @@ final class ServiceProviderTest extends TestCase
             'PUT time-clock/credentials/{user}',
             'POST time-clock/credentials/{user}/unlock',
             'GET|HEAD time-clock/device',
+            'GET|HEAD time-clock/csrf-token',
             'GET|HEAD time-clock/credentials',
             'GET|HEAD time-clock/employees',
             'GET|HEAD time-clock/report',
@@ -84,6 +85,7 @@ final class ServiceProviderTest extends TestCase
         $this->assertNotContains('auth', $routes['POST time-clock/punch'], 'Punching must not depend on the session user.');
         $this->assertContains('auth', $routes['GET|HEAD time-clock/devices']);
         $this->assertNotContains('auth', $routes['GET|HEAD time-clock/device'], 'The kiosk checks enrollment without a login.');
+        $this->assertNotContains('auth', $routes['GET|HEAD time-clock/csrf-token'], 'The kiosk refreshes its CSRF token without a login.');
         $this->assertContains('auth', $routes['GET|HEAD time-clock/report/export']);
         $this->assertContains('auth', $routes['POST time-clock/adjustments']);
         $this->assertContains('auth', $routes['GET|HEAD time-clock/adjustments']);
