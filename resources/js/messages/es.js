@@ -78,6 +78,7 @@ export default {
         type: 'Tipo',
         time: 'Hora',
         reason: 'Motivo (obligatorio)',
+        logReason: 'Motivo',
         saved: 'Corrección guardada.',
         showLog: 'Bitácora de correcciones',
         hideLog: 'Ocultar bitácora',

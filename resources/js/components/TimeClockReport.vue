@@ -46,7 +46,7 @@
                         <th>{{ m.report.employee }}</th>
                         <th>{{ m.corrections.action }}</th>
                         <th>{{ m.corrections.punch }}</th>
-                        <th>{{ m.corrections.reason }}</th>
+                        <th>{{ m.corrections.logReason }}</th>
                         <th>{{ m.corrections.author }}</th>
                     </tr>
                 </thead>

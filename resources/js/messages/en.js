@@ -81,6 +81,7 @@ export default {
         type: 'Type',
         time: 'Time',
         reason: 'Reason (required)',
+        logReason: 'Reason',
         saved: 'Correction saved.',
         showLog: 'Corrections log',
         hideLog: 'Hide corrections log',
